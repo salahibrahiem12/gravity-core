@@ -125,6 +125,10 @@
   .lvl-btn b{ display:block; font-family:"Orbitron",sans-serif; font-size:15px; letter-spacing:.08em; }
   .lvl-btn span{ font-size:12px; color:var(--muted); font-weight:700; }
   .lvl-btn .done{ color:var(--green); }
+  .lvl-btn .stars{ color:var(--amber); letter-spacing:.14em; }
+  .card .stars-big{ font-size:30px; color:var(--amber); letter-spacing:.22em; margin:0 0 10px;
+    text-shadow:0 0 16px rgba(251,191,36,.55); }
+  button:focus-visible{ outline:3px solid var(--cyan); outline-offset:2px; }
 
   /* ---------- touch controls ---------- */
   .touch{ position:absolute; inset:auto 0 0 0; z-index:4; display:none; justify-content:space-between;
@@ -202,7 +206,7 @@
   </div>
 
   <div class="hud" aria-live="off">
-    <div class="chip"><span class="lbl" data-i18n="level">المرحلة</span><span class="val" id="hudLevel">1 / 3</span></div>
+    <div class="chip"><span class="lbl" data-i18n="level">المرحلة</span><span class="val" id="hudLevel">1 / 5</span></div>
     <div class="chip"><span class="dot"></span><span class="lbl" data-i18n="cores">النوى</span><span class="val" id="hudCores">0 / 4</span></div>
     <div class="chip"><span class="lbl" data-i18n="time">الوقت</span><span class="val" id="hudTime">0:00</span></div>
     <div class="chip"><span class="lbl" data-i18n="score">النقاط</span><span class="val" id="hudScore">0</span></div>
@@ -256,21 +260,34 @@ var canvas = document.getElementById("game");
 var ctx = canvas.getContext("2d");
 
 /* ---------- i18n ---------- */
-var lang = "ar";
+/* ---------- persistence (progress survives reload) ---------- */
+var SAVE_KEY = "gravity-core-v2";
+var save = {};
+try { save = JSON.parse(window.localStorage.getItem(SAVE_KEY) || "{}") || {}; } catch(e){ save = {}; }
+function saveProgress(){
+  try {
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify({
+      completed: completed, levelStars: levelStars, bestTime: bestTime,
+      lang: lang, muted: muted
+    }));
+  } catch(e){}
+}
+var lang = (save.lang === "en" || save.lang === "ar") ? save.lang : "ar";
 var T = {
   ar: {
     tagline:"اقلب الجاذبية، اجمع النوى، واهرب من المنشأة",
     level:"المرحلة", cores:"النوى", time:"الوقت", score:"النقاط", deaths:"المحاولات",
     flip:"اقلب", jump:"اقفز",
     kicker:"لعبة منصات 2D · قلب الجاذبية",
-    intro:"أنت الروبوت الصغير «كور» محبوس في منشأة نيون. اجمع كل نوى الطاقة لتفتح بوابة الخروج — واقلب الجاذبية لتمشي على السقف وتتجاوز الأشواك والدرونز والليزر.",
+    intro:"أنت الروبوت الصغير «كور» محبوس في منشأة نيون. اجمع كل نوى الطاقة في ٥ مراحل لتفتح بوابة الخروج — واقلب الجاذبية لتمشي على السقف وتتجاوز الأشواك والدرونز والليزر.",
     play:"ابدأ اللعب", resume:"كمّل", restart:"من الأول", menu:"القائمة",
     next:"المرحلة التالية", again:"العب تاني",
     paused:"إيقاف مؤقت", pausedSub:"خد نفسك… المنشأة مستنياك.",
     lvlDone:"مرحلة خلصت!", lvlDoneSub:"البوابة فتحت وعدّيت بسلام. اللي جاية أصعب.",
     win:"هربت من المنشأة!", winSub:"جمعت كل النوى وقلبت الجاذبية زي المحترفين. ده وقتك النهائي:",
-    best:"أفضل وقت في الجلسة",
-    lvlNames:["الإحماء","الممر المكسور","قلب المفاعل"],
+    best:"أفضل وقت (محفوظ)",
+    stars:"النجوم",
+    lvlNames:["الإحماء","الممر المكسور","قلب المفاعل","أعمدة النيون","حجرة النواة"],
     done:"خلصتها ✓",
     keys:[["← →","حركة"],["SPACE","قفز"],["F","قلب الجاذبية"],["SHIFT","داش"],["R","إعادة"],["P","إيقاف"],["M","صوت"]],
     foot:"<b>إزاي تلعب:</b> اجمع كل النوى الذهبية في المرحلة عشان بوابة الخروج تفتح. قلب الجاذبية بيشتغل وانت واقف على الأرض أو مرة واحدة في الهواء. الدرونز والأشواك والليزر = إعادة من آخر نقطة حفظ.",
@@ -282,14 +299,15 @@ var T = {
     level:"Level", cores:"Cores", time:"Time", score:"Score", deaths:"Deaths",
     flip:"FLIP", jump:"JUMP",
     kicker:"2D PLATFORMER · GRAVITY FLIP",
-    intro:"You are KOR, a tiny robot trapped in a neon facility. Collect every energy core to unlock the exit portal — flip gravity to walk on the ceiling and slip past spikes, drones and lasers.",
+    intro:"You are KOR, a tiny robot trapped in a neon facility. Collect every energy core across 5 levels to unlock the exit portal — flip gravity to walk on the ceiling and slip past spikes, drones and lasers.",
     play:"Play", resume:"Resume", restart:"Restart", menu:"Menu",
     next:"Next level", again:"Play again",
     paused:"Paused", pausedSub:"Take a breath… the facility waits.",
     lvlDone:"Level clear!", lvlDoneSub:"The portal opened and you made it through. The next one bites harder.",
     win:"You escaped!", winSub:"Every core collected, gravity mastered. Your final time:",
-    best:"Best time this session",
-    lvlNames:["Warm-Up","The Broken Hall","Reactor Heart"],
+    best:"Best time (saved)",
+    stars:"Stars",
+    lvlNames:["Warm-Up","The Broken Hall","Reactor Heart","Neon Shafts","The Core Chamber"],
     done:"Cleared ✓",
     keys:[["← →","Move"],["SPACE","Jump"],["F","Flip gravity"],["SHIFT","Dash"],["R","Restart"],["P","Pause"],["M","Sound"]],
     foot:"<b>How to play:</b> collect every golden core in the level to unlock the exit portal. Gravity flip works on the ground, or once mid-air. Drones, spikes and lasers send you back to the last checkpoint.",
@@ -362,16 +380,84 @@ var LEVELS = [
     signs:[{x:120,y:472,text:"MIND THE LASERS"}],
     checkpoint:{x:664,y:500},
     portal:{x:884,y:428}
+  },
+  { /* 4 — Neon Shafts */
+    accent:"#34d399", accent2:"#f471b5", bg1:"#0a1f1c", bg2:"#050f14",
+    spawn:{x:48,y:452},
+    platforms:[
+      P(0,500,260,40), P(700,500,260,40),
+      P(0,0,960,24),
+      P(240,410,120,16), P(430,330,120,16), P(620,410,120,16),
+      P(330,210,120,16), P(560,150,130,16),
+      P(428,452,104,16,{axis:"x",range:95,speed:0.9,phase:0,moving:true})
+    ],
+    spikes:[{x:740,y:484,w:100,dir:1},{x:180,y:24,w:110,dir:-1}],
+    drones:[
+      {x:490,y:252,axis:"x",range:88,speed:1.55,phase:0},
+      {x:762,y:322,axis:"y",range:58,speed:1.7,phase:1.2}
+    ],
+    lasers:[
+      {x:608,y1:24,y2:410,period:3.4,offset:0.4}
+    ],
+    cores:[{x:300,y:370},{x:490,y:290},{x:680,y:370},{x:390,y:170},{x:625,y:110},{x:490,y:66}],
+    signs:[{x:120,y:472,text:"RIDE THE PLATFORM"}],
+    checkpoint:{x:716,y:500},
+    portal:{x:884,y:428}
+  },
+  { /* 5 — The Core Chamber */
+    accent:"#fbbf24", accent2:"#fb7185", bg1:"#221208", bg2:"#0d0608",
+    spawn:{x:44,y:452},
+    platforms:[
+      P(0,500,220,40), P(740,500,220,40),
+      P(0,0,960,24),
+      P(210,404,112,16), P(404,320,112,16), P(598,404,112,16),
+      P(292,196,118,16), P(520,140,118,16),
+      P(428,456,104,16,{axis:"x",range:110,speed:1.0,phase:0,moving:true}),
+      P(116,286,100,16,{axis:"y",range:46,speed:1.15,phase:1.1,moving:true}),
+      P(724,252,112,16)
+    ],
+    spikes:[{x:764,y:484,w:96,dir:1},{x:120,y:484,w:80,dir:1},
+            {x:330,y:24,w:110,dir:-1},{x:640,y:24,w:110,dir:-1}],
+    drones:[
+      {x:460,y:240,axis:"x",range:100,speed:1.7,phase:0},
+      {x:654,y:306,axis:"y",range:62,speed:1.85,phase:1},
+      {x:250,y:104,axis:"x",range:74,speed:1.5,phase:2.6}
+    ],
+    lasers:[
+      {x:372,y1:24,y2:404,period:3.0,offset:0},
+      {x:618,y1:140,y2:500,period:3.0,offset:1.5}
+    ],
+    cores:[{x:266,y:364},{x:460,y:280},{x:654,y:364},{x:351,y:156},
+           {x:579,y:100},{x:780,y:212},{x:480,y:66}],
+    signs:[{x:104,y:472,text:"THE CORE CHAMBER"}],
+    checkpoint:{x:756,y:500},
+    portal:{x:884,y:428}
   }
 ];
+/* par times (seconds) for the 3-star rating, one per level */
+var PAR_TIME = [40, 55, 70, 70, 85];
 
 /* ---------- state ---------- */
 var state = "menu";           /* menu | playing | paused | complete | win */
 var levelIdx = 0;
 var level = null;             /* live copy */
 var score = 0, deaths = 0, totalTime = 0, levelTime = 0;
-var completed = [false,false,false];
-var bestTime = null;
+var completed = LEVELS.map(function(_,i){ return !!(save.completed && save.completed[i]); });
+var levelStars = LEVELS.map(function(_,i){
+  var s = save.levelStars && save.levelStars[i];
+  return (s >= 1 && s <= 3) ? s : 0;
+});
+var bestTime = (typeof save.bestTime === "number" && save.bestTime > 0) ? save.bestTime : null;
+var fullRun = false;        /* best time only counts runs starting at level 1 */
+var levelDeaths = 0;        /* deaths in the current level, for star rating */
+var lastBonus = 0;          /* for re-rendering overlays on language toggle */
+function starsForLevel(){
+  if (levelDeaths === 0 && levelTime <= (PAR_TIME[levelIdx] || 60)) return 3;
+  if (levelDeaths <= 2) return 2;
+  return 1;
+}
+function totalStars(){ return levelStars.reduce(function(a,b){ return a+b; }, 0); }
+function starStr(n){ return "★★★".slice(0,n) + "☆☆☆".slice(0,3-n); }
 var shake = 0, flash = 0, timeNow = 0;
 var particles = [], floaters = [], trail = [];
 var respawnPoint = null;
@@ -394,7 +480,7 @@ function cloneLevel(i){
 function loadLevel(i, keepScore){
   levelIdx = i;
   level = cloneLevel(i);
-  levelTime = 0;
+  levelTime = 0; levelDeaths = 0;
   respawnPoint = { x:level.spawn.x, y:level.spawn.y };
   resetPlayer(respawnPoint);
   particles.length = 0; floaters.length = 0; trail.length = 0;
@@ -409,7 +495,7 @@ function resetPlayer(pt){
 }
 
 /* ---------- audio (procedural WebAudio) ---------- */
-var AC = null, muted = false, musicTimer = null, musicStep = 0;
+var AC = null, muted = !!save.muted, musicTimer = null, musicStep = 0;
 function audio(){
   if (!AC){
     var Ctor = window.AudioContext || window.webkitAudioContext;
@@ -476,7 +562,7 @@ function floater(x,y,text,color){ floaters.push({x:x,y:y,text:text,color:color||
 function die(){
   if (player.dead > 0) return;
   player.dead = 0.55;
-  deaths++;
+  deaths++; levelDeaths++;
   score = Math.max(0, score - 25);
   shake = 11; flash = 0.5;
   burst(player.x+15, player.y+19, "#fb7185", 26, 240);
@@ -680,14 +766,19 @@ function laserState(lz){
 }
 function levelComplete(){
   completed[levelIdx] = true;
+  var earned = starsForLevel();
+  if (earned > levelStars[levelIdx]) levelStars[levelIdx] = earned;
   var bonus = 400 + Math.max(0, Math.round(260 - levelTime*2));
+  lastBonus = bonus;
   score += bonus;
+  saveProgress();
   burst(level.portal.x+22, level.portal.y+36, "#34d399", 34, 230);
   burst(level.portal.x+22, level.portal.y+36, level.accent, 22, 180);
   sfx.portal();
   if (levelIdx === LEVELS.length - 1){
     state = "win";
-    if (bestTime === null || totalTime < bestTime) bestTime = totalTime;
+    if (fullRun && (bestTime === null || totalTime < bestTime)) bestTime = totalTime;
+    saveProgress();
     showOverlay("win", bonus);
   } else {
     state = "complete";
@@ -1044,7 +1135,9 @@ function levelButtonsHTML(){
   for (var i=0;i<LEVELS.length;i++){
     h += '<button class="lvl-btn" type="button" data-lvl="' + i + '">' +
       '<b>' + t("lvlWord") + ' ' + (i+1) + '</b><span>' + T[lang].lvlNames[i] +
-      (completed[i] ? ' · <span class="done">' + t("done") + '</span>' : '') + '</span></button>';
+      (completed[i] ? ' · <span class="done">' + t("done") + '</span>' : '') +
+      (levelStars[i] ? '<br><span class="stars">' + starStr(levelStars[i]) + '</span>' : '') +
+      '</span></button>';
   }
   return h + '</div>';
 }
@@ -1053,6 +1146,11 @@ function showOverlay(kind, bonus){
   if (kind === "menu"){
     html = '<div class="card"><p class="kicker">' + t("kicker") + '</p>' +
       '<h2>GRAVITY <span class="c">CORE</span></h2><p>' + t("intro") + '</p>' +
+      (totalStars() > 0 || bestTime !== null
+        ? '<p style="margin-bottom:14px"><span class="stars" style="color:var(--amber)">' +
+          t("stars") + ' ' + totalStars() + ' / ' + (LEVELS.length*3) + '</span>' +
+          (bestTime !== null ? ' · ' + t("best") + ': <b style="font-family:Orbitron,monospace">' +
+            fmtTime(bestTime) + '</b>' : '') + '</p>' : '') +
       '<div class="btn-row"><button class="btn primary" id="ovPlay" type="button">▶ ' + t("play") + '</button></div>' +
       levelButtonsHTML() + '</div>';
   } else if (kind === "paused"){
@@ -1062,12 +1160,17 @@ function showOverlay(kind, bonus){
       '<button class="btn ghost" id="ovMenu" type="button">' + t("menu") + '</button></div></div>';
   } else if (kind === "complete"){
     html = '<div class="card"><p class="kicker">' + t("lvlWord") + ' ' + (levelIdx+1) + ' · +' + bonus + '</p>' +
-      '<h2>' + t("lvlDone") + '</h2><p>' + t("lvlDoneSub") + '</p>' + statsHTML() +
+      '<h2>' + t("lvlDone") + '</h2><p class="stars-big">' + starStr(starsForLevel()) + '</p>' +
+      '<p>' + t("lvlDoneSub") + '</p>' + statsHTML() +
       '<div class="btn-row"><button class="btn primary" id="ovNext" type="button">' + t("next") + ' ▶</button>' +
       '<button class="btn ghost" id="ovMenu" type="button">' + t("menu") + '</button></div></div>';
   } else if (kind === "win"){
     html = '<div class="card"><p class="kicker">★ ★ ★</p>' +
-      '<h2><span class="m">' + t("win") + '</span></h2><p>' + t("winSub") + '</p>' + statsHTML() +
+      '<h2><span class="m">' + t("win") + '</span></h2>' +
+      '<p class="stars-big">' + starStr(starsForLevel()) + '</p>' +
+      '<p>' + t("winSub") + '</p>' + statsHTML() +
+      '<p style="margin-bottom:12px">' + t("stars") + ': <b>' + totalStars() + ' / ' +
+      (LEVELS.length*3) + '</b></p>' +
       (bestTime !== null ? '<p style="margin-bottom:16px">' + t("best") + ': <b style="font-family:Orbitron,monospace">' + fmtTime(bestTime) + '</b></p>' : '') +
       '<div class="btn-row"><button class="btn primary" id="ovAgain" type="button">↻ ' + t("again") + '</button>' +
       '<button class="btn ghost" id="ovMenu" type="button">' + t("menu") + '</button></div>' +
@@ -1091,6 +1194,7 @@ function bindOverlay(){
   });
 }
 function startRun(i){
+  fullRun = (i === 0);
   loadLevel(i, false);
   state = "playing";
   hideOverlay(); syncTouch(); startMusic();
@@ -1135,6 +1239,8 @@ function applyLang(){
   el("foot").innerHTML = t("foot");
   if (state === "menu") showOverlay("menu");
   else if (state === "paused") showOverlay("paused");
+  else if (state === "complete") showOverlay("complete", lastBonus);
+  else if (state === "win") showOverlay("win", lastBonus);
   updateHUD(true);
 }
 function refreshChrome(){
@@ -1142,8 +1248,8 @@ function refreshChrome(){
   el("pauseBtn").innerHTML = ICONS.pause;
   el("restartBtn").innerHTML = ICONS.restart;
 }
-el("langBtn").addEventListener("click", function(){ lang = lang === "ar" ? "en" : "ar"; applyLang(); });
-el("soundBtn").addEventListener("click", function(){ muted = !muted; audio(); refreshChrome(); });
+el("langBtn").addEventListener("click", function(){ lang = lang === "ar" ? "en" : "ar"; applyLang(); saveProgress(); });
+el("soundBtn").addEventListener("click", function(){ muted = !muted; audio(); refreshChrome(); saveProgress(); });
 el("pauseBtn").addEventListener("click", function(){
   audio();
   if (state === "playing") pauseGame();
@@ -1171,7 +1277,7 @@ document.addEventListener("keydown", function(e){
       if (state === "playing") pauseGame();
       else if (state === "paused") resumeGame();
       break;
-    case "KeyM": muted = !muted; refreshChrome(); break;
+    case "KeyM": muted = !muted; refreshChrome(); saveProgress(); break;
     case "Enter":
       if (state === "menu") startRun(0);
       else if (state === "complete"){ loadLevel(levelIdx+1, true); state="playing"; hideOverlay(); syncTouch(); }
