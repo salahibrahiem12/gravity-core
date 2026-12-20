@@ -20,10 +20,11 @@ function makeCtx(storage) {
     return typeof t[k] !== "undefined" ? t[k] : (() => {});
   }, set(t, k, v) { t[k] = v; return true; } });
   function el() {
-    return { style: {}, textContent: "", innerHTML: "", hidden: false,
-      classList: { toggle() {}, add() {}, remove() {} },
+    return { style: {}, textContent: "", innerHTML: "", hidden: false, attrs: {}, classes: {},
+      classList: { toggle(c, on) { this._o.classes[c] = !!on; }, add() {}, remove() {}, _o: null },
       addEventListener() {}, getContext: () => ctx2d, getAttribute: () => "0",
-      width: 960, height: 540 };
+      setAttribute(k, v) { this.attrs[k] = v; }, focus() { this.focused = true; },
+      querySelector: () => null, width: 960, height: 540 };
   }
   const els = {};
   const sandbox = {
@@ -31,7 +32,7 @@ function makeCtx(storage) {
     requestAnimationFrame: () => 1,
     localStorage: storage,
     document: {
-      getElementById: id => (els[id] = els[id] || el()),
+      getElementById: id => { const e = els[id] = els[id] || el(); e.classList._o = e; return e; },
       querySelectorAll: () => [],
       addEventListener() {}, documentElement: {}, hidden: false,
     },
@@ -134,6 +135,76 @@ if (typeof g.saveProgress === "function") {
 } else {
   console.log("NOTE: no persistence in this build (pre-improvement baseline)");
 }
+
+/* ---------- v3: accessibility + gamepad ---------- */
+ok(html.includes('aria-live="polite"'), "v3 SR live region present");
+ok(html.includes("prefers-reduced-motion"), "v3 reduced-motion CSS present");
+ok(html.includes('name="description"'), "v3 meta description present");
+ok(html.includes('property="og:title"'), "v3 OpenGraph tags present");
+eq(typeof g.pollGamepad, "function", "v3 pollGamepad exists");
+eq(typeof g.setReducedMotion, "function", "v3 setReducedMotion exists");
+eq(typeof g.announce, "function", "v3 announce exists");
+/* announcements land in the live region */
+g.startRun(0);
+ok(g.document.getElementById("srLive").textContent.length > 3, "v3 level start announced");
+g.announce("probe-123");
+eq(g.document.getElementById("srLive").textContent, "probe-123", "v3 announce writes live region");
+/* core collection announces count */
+g.startRun(0); steps(30);
+const c0 = g.level.cores[0];
+g.player.x = c0.x - 15; g.player.y = c0.y - 19; g.player.vx = g.player.vy = 0; steps(3);
+ok(g.document.getElementById("srLive").textContent.includes("1 /"), "v3 core count announced");
+/* reduced motion: fewer particles, no shake on death, persisted */
+g.setReducedMotion(true);
+eq(g.reducedMotion, true, "v3 reduced motion on");
+g.particles.length = 0; g.burst(100, 100, "#fff", 40, 150);
+ok(g.particles.length <= 10, "v3 burst quartered under reduced motion (got " + g.particles.length + ")");
+g.startRun(0); steps(30); g.player.dead = 0; g.die();
+eq(g.shake, 0, "v3 no screen shake under reduced motion");
+eq(g.flash, 0, "v3 no flash under reduced motion");
+const g3 = makeCtx(store);
+eq(g3.reducedMotion, true, "v3 reduced-motion preference persists across reload");
+g.setReducedMotion(false); g3.setReducedMotion(false);
+/* flip pip reflects air-flip availability */
+g.startRun(0); steps(60);
+g.player.grounded = false; g.player.airFlip = false; g.updateHUD(true);
+eq(g.document.getElementById("flipPip").classes.ready, false, "v3 flip pip dark when air flip spent");
+g.player.airFlip = true; g.updateHUD(true);
+eq(g.document.getElementById("flipPip").classes.ready, true, "v3 flip pip lit when flip ready");
+/* gamepad: stick direction, A jump edge, B flip, Start pause, no repeat-fire */
+function fakePad(buttons, ax) {
+  const b = []; for (let i = 0; i < 16; i++) b.push({ pressed: buttons.includes(i) });
+  return { connected: true, buttons: b, axes: [ax || 0, 0] };
+}
+g.startRun(0); steps(90);
+g.navigator = { getGamepads: () => [fakePad([], 0.9)] };
+g.pollGamepad(); eq(g.gpDir, 1, "v3 gamepad stick right");
+g.navigator = { getGamepads: () => [fakePad([14], 0)] };
+g.pollGamepad(); eq(g.gpDir, -1, "v3 gamepad dpad left");
+g.navigator = { getGamepads: () => [fakePad([], 0.1)] };
+g.pollGamepad(); eq(g.gpDir, 0, "v3 gamepad deadzone");
+const vyBefore = g.player.vy;
+g.navigator = { getGamepads: () => [fakePad([0], 0)] };
+g.pollGamepad(); steps(2);
+ok(g.player.vy < vyBefore - 50 || !g.player.grounded, "v3 gamepad A jumps");
+g.pollGamepad(); /* held: must not re-trigger jump buffer repeatedly */
+const jb = g.player.jumpBuf; g.pollGamepad();
+ok(g.player.jumpBuf <= jb, "v3 gamepad held A does not repeat-fire");
+g.navigator = { getGamepads: () => [fakePad([], 0)] }; g.pollGamepad();
+steps(200);
+const gravBefore = g.player.grav;
+g.navigator = { getGamepads: () => [fakePad([1], 0)] };
+g.pollGamepad();
+eq(g.player.grav, -gravBefore, "v3 gamepad B flips gravity");
+g.navigator = { getGamepads: () => [fakePad([], 0)] }; g.pollGamepad();
+g.navigator = { getGamepads: () => [fakePad([9], 0)] };
+g.pollGamepad(); eq(g.state, "paused", "v3 gamepad Start pauses");
+g.navigator = { getGamepads: () => [fakePad([], 0)] }; g.pollGamepad();
+g.navigator = { getGamepads: () => [fakePad([9], 0)] };
+g.pollGamepad(); eq(g.state, "playing", "v3 gamepad Start resumes");
+g.navigator = { getGamepads: () => [] };
+eq(g.pollGamepad(), null, "v3 no gamepad -> null, no crash");
+eq(g.gpDir, 0, "v3 gpDir cleared with no gamepad");
 
 /* ---------- A* reachability: every level beatable ----------
    Search over real update() physics. Drones/lasers are timing hazards
